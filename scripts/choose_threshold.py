@@ -1,3 +1,4 @@
+import argparse
 import csv
 import shutil
 from pathlib import Path
@@ -14,8 +15,8 @@ COST_RATIOS = (5, 20, 50)
 MAX_COPIED_ERRORS = 10
 
 
-def load_scores(csv_path: Path) -> list[dict]:
-    """Load image_path, label (int), and score (float) from a scores CSV."""
+def load_scores(csv_path: Path, column: str = "score") -> list[dict]:
+    """Load image_path, label (int), and selected score column (float) from CSV."""
     rows = []
     with csv_path.open("r", newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -24,7 +25,7 @@ def load_scores(csv_path: Path) -> list[dict]:
                 {
                     "image_path": row["image_path"],
                     "label": int(row["label"]),
-                    "score": float(row["score"]),
+                    "score": float(row[column]),
                 }
             )
     return rows
@@ -106,11 +107,23 @@ def save_and_copy_errors(test_rows: list[dict], threshold: float) -> None:
 
 
 def main() -> None:
-    val_rows = load_scores(VAL_CSV)
-    test_rows = load_scores(TEST_CSV)
+    parser = argparse.ArgumentParser(description="Cost-based threshold selection")
+    parser.add_argument(
+        "--column",
+        choices=("score", "raw_score"),
+        default="score",
+        help="Score column to threshold on (default: score)",
+    )
+    args = parser.parse_args()
+
+    val_rows = load_scores(VAL_CSV, column=args.column)
+    test_rows = load_scores(TEST_CSV, column=args.column)
 
     threshold = pick_threshold(val_rows, fn_cost=DEFAULT_FN_COST, fp_cost=FP_COST)
-    print(f"Chosen threshold (FN cost={DEFAULT_FN_COST}, FP cost={FP_COST}): {threshold:.6f}")
+    print(
+        f"Column={args.column} | Chosen threshold "
+        f"(FN cost={DEFAULT_FN_COST}, FP cost={FP_COST}): {threshold:.6f}"
+    )
 
     val_metrics = evaluate(val_rows, threshold, fn_cost=DEFAULT_FN_COST, fp_cost=FP_COST)
     test_metrics = evaluate(test_rows, threshold, fn_cost=DEFAULT_FN_COST, fp_cost=FP_COST)
