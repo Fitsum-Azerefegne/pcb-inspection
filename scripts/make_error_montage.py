@@ -1,3 +1,4 @@
+import argparse
 import csv
 import math
 from pathlib import Path
@@ -5,19 +6,22 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+VAL_CSV = Path("results/scores_val.csv")
+TEST_CSV = Path("results/scores_test.csv")
 ERRORS_CSV = Path("results/errors_test.csv")
 MASKS_DIR = Path("data/processed/pcb1/masks/test")
-OUT_PATH = Path("results/errors/montage.jpg")
+OUT_DEFAULT = Path("results/errors/montage.jpg")
+OUT_5PCT = Path("results/errors/montage_5pct.jpg")
 
 CELL_SIZE = 256
 CAPTION_H = 36
 PADDING = 10
 COLS = 5
-MAX_FALSE_ALARMS = 10
+MAX_PER_GROUP = 10
 
 
-def load_error_items(csv_path: Path) -> list[dict]:
-    """Load all missed defects followed by the top 10 highest-scoring false alarms."""
+def load_error_items_from_csv(csv_path: Path) -> list[dict]:
+    """Load missed defects followed by the top 10 highest-scoring false alarms."""
     with csv_path.open("r", newline="", encoding="utf-8") as f:
         rows = [
             {
@@ -29,13 +33,54 @@ def load_error_items(csv_path: Path) -> list[dict]:
             for row in csv.DictReader(f)
         ]
 
-    missed = [r for r in rows if r["error_type"] == "missed"]
+    missed = sorted(
+        (r for r in rows if r["error_type"] == "missed"),
+        key=lambda r: r["score"],
+    )[:MAX_PER_GROUP]
     false_alarms = sorted(
         (r for r in rows if r["error_type"] == "false_alarm"),
         key=lambda r: r["score"],
         reverse=True,
-    )[:MAX_FALSE_ALARMS]
+    )[:MAX_PER_GROUP]
     return missed + false_alarms
+
+
+def load_error_items_5pct(val_csv: Path, test_csv: Path) -> tuple[list[dict], float]:
+    """Compute 5% FAR threshold on val good raw_score and return top 10 misses + 10 FAs."""
+    with val_csv.open("r", newline="", encoding="utf-8") as f:
+        val_good = [
+            float(row["raw_score"]) for row in csv.DictReader(f) if row["label"] == "0"
+        ]
+    threshold = float(np.quantile(val_good, 0.95))
+
+    with test_csv.open("r", newline="", encoding="utf-8") as f:
+        test_rows = [
+            {
+                "image_path": row["image_path"],
+                "label": int(row["label"]),
+                "score": float(row["raw_score"]),
+            }
+            for row in csv.DictReader(f)
+        ]
+
+    missed = sorted(
+        (
+            {**r, "error_type": "missed"}
+            for r in test_rows
+            if r["label"] == 1 and r["score"] < threshold
+        ),
+        key=lambda r: r["score"],
+    )[:MAX_PER_GROUP]
+    false_alarms = sorted(
+        (
+            {**r, "error_type": "false_alarm"}
+            for r in test_rows
+            if r["label"] == 0 and r["score"] >= threshold
+        ),
+        key=lambda r: r["score"],
+        reverse=True,
+    )[:MAX_PER_GROUP]
+    return missed + false_alarms, threshold
 
 
 def resize_with_aspect(img: Image.Image, target: int, resample: int) -> Image.Image:
@@ -85,10 +130,10 @@ def make_cell(item: dict, font: ImageFont.ImageFont) -> Image.Image:
     return cell
 
 
-def main() -> None:
-    items = load_error_items(ERRORS_CSV)
+def build_montage(items: list[dict], out_path: Path) -> None:
+    """Assemble cells into a grid and save to out_path."""
     if not items:
-        raise RuntimeError(f"No error rows found in {ERRORS_CSV}")
+        raise RuntimeError("No error items to render.")
 
     font = ImageFont.load_default()
     rows = math.ceil(len(items) / COLS)
@@ -102,12 +147,31 @@ def main() -> None:
         y = PADDING + r * (CELL_SIZE + CAPTION_H + PADDING)
         canvas.paste(make_cell(item, font), (x, y))
 
-    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(OUT_PATH, quality=95)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, quality=95)
 
     n_missed = sum(1 for i in items if i["error_type"] == "missed")
     n_fa = sum(1 for i in items if i["error_type"] == "false_alarm")
-    print(f"Saved montage ({n_missed} missed, {n_fa} false alarms) to {OUT_PATH.resolve()}")
+    print(f"Saved montage ({n_missed} missed, {n_fa} false alarms) to {out_path.resolve()}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build error montage grid")
+    parser.add_argument(
+        "--mode",
+        choices=("far5", "csv"),
+        default="far5",
+        help="far5: 5%% FAR threshold on raw_score -> montage_5pct.jpg; csv: errors_test.csv -> montage.jpg",
+    )
+    args = parser.parse_args()
+
+    if args.mode == "far5":
+        items, threshold = load_error_items_5pct(VAL_CSV, TEST_CSV)
+        print(f"Using 5% FAR threshold (raw_score={threshold:.6f})")
+        build_montage(items, OUT_5PCT)
+    else:
+        items = load_error_items_from_csv(ERRORS_CSV)
+        build_montage(items, OUT_DEFAULT)
 
 
 if __name__ == "__main__":

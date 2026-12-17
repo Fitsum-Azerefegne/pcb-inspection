@@ -11,7 +11,7 @@ FALSE_ALARM_DIR = Path("results/errors/false_alarm")
 
 DEFAULT_FN_COST = 20
 FP_COST = 1
-COST_RATIOS = (5, 20, 50)
+COST_RATIOS = (1, 2, 5, 20, 50, 200)
 MAX_COPIED_ERRORS = 10
 
 
@@ -111,8 +111,8 @@ def main() -> None:
     parser.add_argument(
         "--column",
         choices=("score", "raw_score"),
-        default="score",
-        help="Score column to threshold on (default: score)",
+        default="raw_score",
+        help="Score column to threshold on (default: raw_score)",
     )
     args = parser.parse_args()
 
@@ -130,13 +130,15 @@ def main() -> None:
     print_metrics("Validation", val_metrics)
     print_metrics("Test", test_metrics)
 
-    print("\n=== Cost Ratio Sweep (Validation-selected threshold -> Test metrics) ===")
+    print("\n=== Cost Ratio Sweep (Validation-selected threshold -> Val & Test metrics) ===")
     for ratio in COST_RATIOS:
         t = pick_threshold(val_rows, fn_cost=ratio, fp_cost=FP_COST)
-        m = evaluate(test_rows, t, fn_cost=ratio, fp_cost=FP_COST)
+        vm = evaluate(val_rows, t, fn_cost=ratio, fp_cost=FP_COST)
+        tm = evaluate(test_rows, t, fn_cost=ratio, fp_cost=FP_COST)
         print(
-            f"  Cost ratio {ratio:>2}: threshold={t:.6f}, "
-            f"test_recall={m['recall']:.4f}, test_false_alarm_rate={m['false_alarm_rate']:.4f}"
+            f"  Cost ratio {ratio:>3}: threshold={t:.6f} | "
+            f"val(FN={vm['fn']}, FP={vm['fp']}, cost={vm['total_cost']}) | "
+            f"test_recall={tm['recall']:.4f}, test_false_alarm_rate={tm['false_alarm_rate']:.4f}"
         )
 
     save_and_copy_errors(test_rows, threshold)
