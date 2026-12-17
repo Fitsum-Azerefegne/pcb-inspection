@@ -1,0 +1,5 @@
+name,n_train,image_size,coreset,backbone,fit_seconds,val_auroc,val_recall_at_5pct_far
+E0,200,256,0.01,resnet18,358.22,0.914702,0.64
+E1,200,384,0.005,resnet18,798.93,0.888874,0.42
+E2,200,256,0.01,wide_resnet50_2,340.85,0.937219,0.7
+E3,400,256,0.005,resnet18,558.29,0.920662,0.48
