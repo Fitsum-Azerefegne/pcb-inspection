@@ -118,20 +118,18 @@ def main() -> None:
     parser.add_argument("--image_size", type=int, required=True)
     parser.add_argument("--coreset", type=float, required=True)
     parser.add_argument("--backbone", required=True)
+    parser.add_argument(
+        "--rescore_ckpt",
+        default=None,
+        help="Optional existing checkpoint path to skip fit and only rescore",
+    )
+    parser.add_argument("--fit_seconds", type=float, default=None)
     args = parser.parse_args()
 
     exp_dir = Path("results/experiments") / args.name
     exp_dir.mkdir(parents=True, exist_ok=True)
 
     normal_dir = ensure_train_subset(args.n_train)
-    fit_data = make_data(
-        f"pcb1_val_{args.name}",
-        normal_dir,
-        "val/bad",
-        "val/good",
-        "masks/val",
-        val_split_mode="from_test",
-    )
     val_eval_data = make_data(
         f"pcb1_val_eval_{args.name}",
         normal_dir,
@@ -149,29 +147,52 @@ def main() -> None:
         val_split_mode="none",
     )
 
-    pre_processor = Patchcore.configure_pre_processor(
-        image_size=(args.image_size, args.image_size)
-    )
-    model = Patchcore(
-        backbone=args.backbone,
-        layers=("layer2", "layer3"),
-        coreset_sampling_ratio=args.coreset,
-        pre_processor=pre_processor,
-    )
-    engine = Engine(default_root_dir=str(exp_dir))
+    if args.rescore_ckpt:
+        ckpt_path = Path(args.rescore_ckpt)
+        fit_seconds = args.fit_seconds or 0.0
+    else:
+        fit_data = make_data(
+            f"pcb1_val_{args.name}",
+            normal_dir,
+            "val/bad",
+            "val/good",
+            "masks/val",
+            val_split_mode="from_test",
+        )
+        pre_processor = Patchcore.configure_pre_processor(
+            image_size=(args.image_size, args.image_size)
+        )
+        model = Patchcore(
+            backbone=args.backbone,
+            layers=("layer2", "layer3"),
+            coreset_sampling_ratio=args.coreset,
+            pre_processor=pre_processor,
+        )
+        fit_engine = Engine(default_root_dir=str(exp_dir))
+        t0 = time.perf_counter()
+        fit_engine.fit(model=model, datamodule=fit_data)
+        fit_seconds = time.perf_counter() - t0
+        ckpt_path = next(exp_dir.rglob("model.ckpt"))
 
-    t0 = time.perf_counter()
-    engine.fit(model=model, datamodule=fit_data)
-    fit_seconds = time.perf_counter() - t0
-
-    post_processor = model.post_processor
-    model.post_processor = None
+    # Use a fresh Engine and post_processor=False checkpoint load so Lightning
+    # does not run the PostProcessor callback during predict.
+    norm_model = Patchcore.load_from_checkpoint(ckpt_path)
+    raw_model = Patchcore.load_from_checkpoint(ckpt_path, post_processor=False, strict=False)
+    pred_engine = Engine(default_root_dir=str(exp_dir))
 
     val_labels, val_raw = predict_and_save(
-        engine, model, post_processor, val_eval_data, exp_dir / "scores_val.csv"
+        pred_engine,
+        raw_model,
+        norm_model.post_processor,
+        val_eval_data,
+        exp_dir / "scores_val.csv",
     )
     predict_and_save(
-        engine, model, post_processor, test_eval_data, exp_dir / "scores_test.csv"
+        pred_engine,
+        raw_model,
+        norm_model.post_processor,
+        test_eval_data,
+        exp_dir / "scores_test.csv",
     )
 
     val_auroc = float(roc_auc_score(val_labels, val_raw))
