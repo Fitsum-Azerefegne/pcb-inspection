@@ -1,0 +1,3 @@
+operating_point,threshold,test_auroc,tp,fp,tn,fn,recall,false_alarm_rate,total_cost
+5pct_far,61.623722,0.928344,30,11,140,20,0.6,0.072848,411
+cost_20_1,39.13588,0.928344,50,43,108,0,1.0,0.284768,43
