@@ -1,0 +1,7 @@
+checkpoint_path: models/pcb1_patchcore.ckpt
+image_size: 256
+backbone: wide_resnet50_2
+default_mode: sensitive
+thresholds:
+  strict: 61.623722
+  sensitive: 39.135880
